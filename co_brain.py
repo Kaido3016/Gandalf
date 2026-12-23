@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import queue
 import threading
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from Automation.Automation_Brain import Auto_main_brain
@@ -29,11 +31,20 @@ from Whatsapp_automation.wa import send_msg_wa
 from core.command_utils import normalize_spoken_time, parse_percentage
 
 RUNTIME_DIR = Path(".runtime")
-INPUT_FILE = RUNTIME_DIR / "input.txt"
 SCHEDULE_FILE = RUNTIME_DIR / "schedule.txt"
 ALARM_FILE = RUNTIME_DIR / "alarm_data.txt"
 CAPTURED_IMAGE = RUNTIME_DIR / "captured_image.png"
-_COMMANDS: queue.Queue[str] = queue.Queue()
+
+
+@dataclass(frozen=True)
+class Command:
+    """Immutable speech command with the time it entered the worker queue."""
+
+    text: str
+    received_at: datetime
+
+
+_COMMANDS: queue.Queue[Command] = queue.Queue()
 
 
 def _handle_vision() -> None:
@@ -102,13 +113,20 @@ def _handle_command(command: str) -> None:
     Auto_main_brain(command)
 
 
-def check_inputs(commands: queue.Queue[str] | None = None) -> None:
-    """Consume speech commands from a thread-safe queue."""
+def _enqueue_command(text: str) -> None:
+    """Publish a recognized phrase as an immutable command event."""
+    normalized = text.strip().lower()
+    if normalized:
+        _COMMANDS.put(Command(normalized, datetime.now(timezone.utc)))
+
+
+def check_inputs(commands: queue.Queue[Command] | None = None) -> None:
+    """Consume typed speech command events from a thread-safe queue."""
     command_queue = commands if commands is not None else _COMMANDS
     while True:
-        command = command_queue.get()
+        event = command_queue.get()
         try:
-            _handle_command(command.strip().lower())
+            _handle_command(event.text)
         except (ValueError, TypeError) as exc:
             print(f"Command validation error: {exc}")
         except Exception as exc:
@@ -120,7 +138,7 @@ def check_inputs(commands: queue.Queue[str] | None = None) -> None:
 def Jarvis() -> None:
     """Start speech recognition and queue-based command orchestration."""
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-    listener = threading.Thread(target=listen, kwargs={"on_command": _COMMANDS.put}, daemon=True)
+    listener = threading.Thread(target=listen, kwargs={"on_command": _enqueue_command}, daemon=True)
     command_loop = threading.Thread(target=check_inputs, args=(_COMMANDS,), daemon=True)
     listener.start()
     command_loop.start()
