@@ -6,8 +6,6 @@ import os
 from pathlib import Path
 from typing import Protocol
 
-from webscout import PhindSearch
-
 DEFAULT_HISTORY_FILE = Path(".runtime") / "chat_history.txt"
 
 
@@ -26,6 +24,9 @@ class PhindProvider:
         self.history_file.parent.mkdir(parents=True, exist_ok=True)
 
     def generate(self, prompt: str) -> str:
+        # Keep the optional runtime integration out of import-time test paths.
+        from webscout import PhindSearch
+
         client = PhindSearch(quiet=True, filepath=str(self.history_file), is_conversation=None)
         return str(client.chat(prompt)).strip()
 
