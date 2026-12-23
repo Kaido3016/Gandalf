@@ -1,91 +1,80 @@
+"""Schedule and alarm parsing and persistence."""
+
+from __future__ import annotations
+
 import re
-from os import getcwd
+from pathlib import Path
 
-def parse_input(input_text):
-    # Regular expression to extract time in format like "07:30 PM" or "8:00pm"
-    time_regex = r'(\d{1,2}:\d{2} ?(?:AM|PM|am|pm))'
-    
-    # Find all matches of time in the input text
-    times = re.findall(time_regex, input_text)
-    
-    if times:
-        # Assuming the first time found is the intended time
-        time_match = times[0]
+_TIME_PATTERN = re.compile(r"(\d{1,2}:\d{2}\s*(?:AM|PM))", re.IGNORECASE)
 
-        # Normalize the time format to "hh:mmAM/PM"
-        formatted_time = time_match.strip().replace(" ", "").upper()
-        updated_input_text = input_text.replace(time_match, "").replace("at", "").replace("tell me", "").replace("Tell me", "").replace("to", "").strip()
-        
-        # Combine formatted time with command
-        formatted_output = f"{formatted_time} = Sir tis is Your {updated_input_text} time"
-        
-        return formatted_output, formatted_time
-    else:
+
+def parse_input(input_text: str) -> tuple[str, str | None]:
+    """Return a schedule record and normalized time."""
+    match = _TIME_PATTERN.search(input_text)
+    if not match:
         return "No valid time found in input", None
 
-def save_to_file(output_text, time, filename):
+    formatted_time = match.group(1).replace(" ", "").upper()
+    activity = input_text[:match.start()] + input_text[match.end():]
+    for phrase in ("tell me", " at ", " to "):
+        activity = re.sub(re.escape(phrase), " ", activity, flags=re.IGNORECASE)
+    activity = " ".join(activity.split()).strip()
+    return f"{formatted_time} = Sir tis is Your {activity} time", formatted_time
+
+
+def save_to_file(output_text: str, time: str, filename: str | Path) -> None:
+    """Upsert a schedule entry, creating its parent directory if needed."""
+    path = Path(filename)
+    path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with open(filename, 'r') as file:
-            lines = file.readlines()
+        lines = path.read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         lines = []
 
-    time_found = False
-    with open(filename, 'w') as file:
-        for line in lines:
-            if line.startswith(time):
-                file.write(output_text + '\n')
-                time_found = True
-            else:
-                file.write(line)
-        if not time_found:
-            file.write(output_text + '\n')
-
-# Example usage:
-def input_manage(input_text):
-        output, time = parse_input(input_text)
-
-        if output != "No valid time found in input":
-            save_to_file(output, time, r'C:\Users\chatu\OneDrive\Desktop\Jarvis\schedule.txt')
-            print("Schedule_Data_Saved")
+    replacement = []
+    inserted = False
+    for line in lines:
+        if line.partition(" = ")[0].strip() == time:
+            if not inserted:
+                replacement.append(output_text)
+                inserted = True
         else:
-            print(output)
+            replacement.append(line)
+    if not inserted:
+        replacement.append(output_text)
+    path.write_text("\n".join(replacement) + "\n", encoding="utf-8")
 
 
+def input_manage(input_text: str, filename: str | Path) -> bool:
+    """Parse and persist a schedule using the caller-provided runtime path."""
+    output, time = parse_input(input_text)
+    if time is None:
+        print(output)
+        return False
+    save_to_file(output, time, filename)
+    print("Schedule_Data_Saved")
+    return True
 
 
+def parse_input_Alarm(input_text: str) -> str | None:
+    """Extract and normalize the first alarm time."""
+    match = _TIME_PATTERN.search(input_text)
+    return match.group(1).replace(" ", "").upper() if match else None
 
-def parse_input_Alarm(input_text):
-    # Regular expression to extract time in format like "07:30 PM" or "8:00pm"
-    time_regex = r'(\d{1,2}:\d{2} ?(?:AM|PM|am|pm))'
-    
-    # Find all matches of time in the input text
-    times = re.findall(time_regex, input_text)
-    
-    if times:
-        # Assuming the first time found is the intended time
-        time_match = times[0]
 
-        # Normalize the time format to "hh:mmAM/PM"
-        formatted_time = time_match.strip().replace(" ", "").upper()
-        
-        return formatted_time
-    else:
-        return "No valid time found in input", None
+def save_to_Alarmfile(time: str, filename: str | Path) -> None:
+    """Persist an alarm using the caller-provided runtime path."""
+    path = Path(filename)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{time}\n", encoding="utf-8")
 
-def save_to_Alarmfile(time, filename):
-    try:
-        with open(filename, 'w') as file:
-            file.write(str(time) + '\n')
-    except FileNotFoundError:
-            print("fine not found")
 
-def input_manage_Alam(input_text):
-        time = parse_input_Alarm(input_text)
-
-        if time != "No valid time found in input":
-            save_to_Alarmfile(time, r'C:\Users\chatu\OneDrive\Desktop\Jarvis\Alam_data.txt')
-            print("Schedule_Data_Saved")
-        else:
-            print("pass")
-
+def input_manage_Alam(input_text: str, filename: str | Path) -> bool:
+    """Parse and persist an alarm using the caller-provided runtime path."""
+    alarm_time = parse_input_Alarm(input_text)
+    if alarm_time is None:
+        print("No valid time found in input")
+        return False
+    save_to_Alarmfile(alarm_time, filename)
+    print("Alarm_Data_Saved")
+    return True
