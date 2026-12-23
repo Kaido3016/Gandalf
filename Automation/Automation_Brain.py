@@ -1,4 +1,4 @@
-"""Desktop automation command adapter."""
+"""Desktop automation command adapter with explicit action confirmation."""
 
 from __future__ import annotations
 
@@ -18,9 +18,10 @@ from Automation.scrool_system import perform_scroll_action
 from Automation.tab_automation import perform_browser_action
 from Automation.Youtube_play_back import perform_media_action
 from TextToSpeech.Fast_DF_TTS import speak
-
+from core.tool_policy import authorize_tool
 
 RUNTIME_INPUT = Path(".runtime") / "input.txt"
+_pending_action: str | None = None
 
 
 def play() -> None:
@@ -31,8 +32,12 @@ def search_google(text: str) -> None:
     pywhatkit.search(text)
 
 
-def close() -> None:
+def close(*, confirmed: bool = False) -> bool:
+    """Close the active window only after explicit confirmation."""
+    if not authorize_tool("close_window", confirmed=confirmed):
+        return False
     gui.hotkey("alt", "f4")
+    return True
 
 
 def search(text: str) -> None:
@@ -47,7 +52,6 @@ def clear_file() -> None:
 
 
 def _wait_for_song() -> str:
-    """Wait for the STT layer to write a command containing a song."""
     previous = ""
     while True:
         try:
@@ -55,38 +59,43 @@ def _wait_for_song() -> str:
         except FileNotFoundError:
             clear_file()
             current = ""
-        if current and current != previous:
-            previous = current
-            if current.endswith("song"):
-                return current
+        if current and current != previous and current.endswith("song"):
+            return current
         time.sleep(0.15)
 
 
 def Open_Brain(text: str) -> None:
-    """Open a known website or Windows application."""
     cleaned = text.strip()
-    if "website" in cleaned or "open website named" in cleaned:
+    if "website" in cleaned:
         target = cleaned.replace("open website named", "").replace("website", "").replace("open", "").strip()
         speak(f"Navigating to {target}.")
         openweb(target)
         return
-
     target = cleaned.replace("app", "").replace("open", "").strip()
-    speak(f"Opening {target}.")
-    open_App(target)
+    if open_App(target):
+        speak(f"Opening {target}.")
+    else:
+        speak(f"I can't open {target}. It is not in the application allowlist.")
 
 
 def Auto_main_brain(text: str) -> None:
-    """Dispatch a desktop automation command."""
+    """Dispatch desktop commands; destructive actions use a two-step confirmation."""
+    global _pending_action
     command = text.strip().lower()
     if not command:
         return
-
     try:
-        if command.startswith("open"):
+        if command == "confirm close" and _pending_action == "close_window":
+            _pending_action = None
+            close(confirmed=True)
+        elif command in {"cancel", "cancel close"}:
+            _pending_action = None
+            speak("Action cancelled.")
+        elif command.startswith("open"):
             Open_Brain(command)
         elif "close" in command:
-            close()
+            _pending_action = "close_window"
+            speak("Closing the active window is destructive. Say confirm close to proceed, or cancel.")
         elif "play music" in command or "play music on youtube" in command:
             speak("Which song would you like to play?")
             clear_file()
