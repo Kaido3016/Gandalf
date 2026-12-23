@@ -1,41 +1,53 @@
-"""LLM reasoning adapter used by Gandalf.
-
-The provider remains isolated behind Main_Brain so the rest of the application
-can evolve without coupling orchestration code to a specific LLM SDK.
-"""
+"""Provider-neutral LLM interface and the Webscout/Phind adapter."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Protocol
 
 from webscout import PhindSearch
-
 
 DEFAULT_HISTORY_FILE = Path(".runtime") / "chat_history.txt"
 
 
-def _history_path() -> str:
-    configured = os.getenv("GANDALF_CHAT_HISTORY")
-    path = Path(configured) if configured else DEFAULT_HISTORY_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return str(path)
+class ChatProvider(Protocol):
+    """Minimal synchronous contract implemented by chat providers."""
+
+    def generate(self, prompt: str) -> str:
+        """Generate one assistant response for a prompt."""
 
 
-def Main_Brain(text: str) -> str:
-    """Generate a response for *text* through the configured reasoning provider."""
+class PhindProvider:
+    """Adapter that presents Webscout's PhindSearch through ChatProvider."""
+
+    def __init__(self, history_file: str | Path) -> None:
+        self.history_file = Path(history_file)
+        self.history_file.parent.mkdir(parents=True, exist_ok=True)
+
+    def generate(self, prompt: str) -> str:
+        client = PhindSearch(quiet=True, filepath=str(self.history_file), is_conversation=None)
+        return str(client.chat(prompt)).strip()
+
+
+def _history_path() -> Path:
+    return Path(os.getenv("GANDALF_CHAT_HISTORY", str(DEFAULT_HISTORY_FILE)))
+
+
+def get_provider() -> ChatProvider:
+    """Build the configured provider adapter."""
+    provider_name = os.getenv("GANDALF_LLM_PROVIDER", "phind").strip().lower()
+    if provider_name != "phind":
+        raise ValueError(f"Unsupported LLM provider: {provider_name}")
+    return PhindProvider(_history_path())
+
+
+def Main_Brain(text: str, provider: ChatProvider | None = None) -> str:
+    """Generate a response through an injectable provider contract."""
     if not text or not text.strip():
         return "Please provide a request."
-
     try:
-        ai = PhindSearch(
-            quiet=True,
-            filepath=_history_path(),
-            is_conversation=None,
-        )
-        response = ai.chat(text.strip())
-        return str(response).strip()
+        return (provider or get_provider()).generate(text.strip())
     except Exception as exc:
-        # Keep provider failures from crashing the desktop agent.
         print(f"LLM provider error: {exc}")
         return "I couldn't reach the language model right now."
